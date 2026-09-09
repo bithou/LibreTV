@@ -425,6 +425,43 @@ export async function onRequest(context) {
 
         logDebug(`收到代理请求: ${targetUrl}`);
 
+        // --- 图片请求极速直通与智能防盗链处理 ---
+        const lowerUrl = targetUrl.toLowerCase();
+        const isImage = lowerUrl.includes('doubanio.com') ||
+                        lowerUrl.endsWith('.jpg') || lowerUrl.includes('.jpg?') ||
+                        lowerUrl.endsWith('.jpeg') || lowerUrl.includes('.jpeg?') ||
+                        lowerUrl.endsWith('.png') || lowerUrl.includes('.png?') ||
+                        lowerUrl.endsWith('.webp') || lowerUrl.includes('.webp?') ||
+                        lowerUrl.endsWith('.gif') || lowerUrl.includes('.gif?');
+
+        if (isImage) {
+            try {
+                const targetObj = new URL(targetUrl);
+                const referer = targetObj.hostname.includes('doubanio.com')
+                    ? 'https://movie.douban.com/'
+                    : targetObj.origin;
+
+                const imgHeaders = new Headers({
+                    'User-Agent': getRandomUserAgent(),
+                    'Referer': referer,
+                    'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
+                });
+
+                const imgResp = await fetch(targetUrl, { headers: imgHeaders, redirect: 'follow' });
+                if (imgResp.ok) {
+                    const resHeaders = new Headers(imgResp.headers);
+                    resHeaders.set("Access-Control-Allow-Origin", "*");
+                    resHeaders.set("Cache-Control", `public, max-age=${CACHE_TTL}`);
+                    return new Response(imgResp.body, {
+                        status: 200,
+                        headers: resHeaders
+                    });
+                }
+            } catch (imgErr) {
+                logDebug(`图片流代理异常，降级到通用处理: ${imgErr.message}`);
+            }
+        }
+
         // --- 缓存检查 (KV) ---
         const cacheKey = `proxy_raw:${targetUrl}`; // 使用原始内容的缓存键
         let kvNamespace = null;
